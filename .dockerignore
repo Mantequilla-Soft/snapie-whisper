@@ -1,0 +1,8 @@
+# Keep the build context small: model weights can be GBs.
+.git
+.env
+data/
+models/
+clips/
+__pycache__/
+*.md

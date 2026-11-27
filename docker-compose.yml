@@ -1,0 +1,25 @@
+name: snapie-whisper
+
+services:
+  api:
+    build: .
+    container_name: snapie-whisper
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9000:9000"
+    environment:
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_WORKERS: ${WHISPER_WORKERS:-2}
+      WHISPER_THREADS: ${WHISPER_THREADS:-4}
+      BEAM_SIZE: ${BEAM_SIZE:-5}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      MAX_AUDIO_SECONDS: ${MAX_AUDIO_SECONDS:-600}
+      MAX_QUEUE: ${MAX_QUEUE:-20}
+      MAX_JOBS_PER_KEY: ${MAX_JOBS_PER_KEY:-2}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+    volumes:
+      - ./data:/data       # SQLite DB + token secret
+      - ./models:/models   # downloaded model weights
+    # 2 workers x 4 threads = 8 cores; leaves 2 for everything else on the VPS.
+    cpus: "${WHISPER_CPUS:-8}"
+    mem_limit: 6g
