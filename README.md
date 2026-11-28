@@ -103,6 +103,6 @@ It prints how many times faster than realtime each model runs on your CPU. For l
 
 ## Tuning for the 12-core VPS
 
-This box runs 3 workers × 3 threads with `BEAM_SIZE=1`, capped at 9 CPUs and 6 GB RAM, which leaves 3 cores for the other services. On this CPU (Haswell, AVX2 only) `small` runs about 2–3× realtime, while `medium` and `large-v3-turbo` run slower than realtime, so use Groq overflow for big-model quality. To change it, edit `WHISPER_WORKERS`/`WHISPER_THREADS` in `.env` and `cpus:` in `docker-compose.yml`. Keep `uvicorn --workers 1`: the queue and limits live in that one process.
+This box runs 3 workers × 3 threads with `BEAM_SIZE=1`, capped at 9 CPUs and 6 GB RAM, which leaves 3 cores for the other services. On this CPU (Haswell, AVX2 only) `small` runs about 2–3× realtime, while `medium` and `large-v3-turbo` run slower than realtime, so use Groq overflow for big-model quality. To change it, edit `WHISPER_WORKERS`, `WHISPER_THREADS` and `WHISPER_CPUS` in `.env`. Keep `uvicorn --workers 1`: the queue and limits live in that one process.
 
 Back up `./data`. It holds the keys, the usage history and the token signing secret.
