@@ -90,7 +90,10 @@ def usage_summary(since_ts: int):
         return conn.execute(
             """SELECT k.id, k.name, COUNT(u.id) AS requests,
                       COALESCE(SUM(u.audio_seconds), 0) AS audio_seconds,
-                      COALESCE(SUM(u.processing_seconds), 0) AS processing_seconds
+                      COALESCE(SUM(CASE WHEN u.model NOT LIKE 'groq:%' THEN u.processing_seconds END), 0)
+                          AS processing_seconds,
+                      COALESCE(SUM(CASE WHEN u.model LIKE 'groq:%' THEN u.audio_seconds END), 0)
+                          AS groq_seconds
                FROM keys k LEFT JOIN usage u ON u.key_id = k.id AND u.ts >= ?
                GROUP BY k.id ORDER BY audio_seconds DESC""",
             (since_ts,),

@@ -13,7 +13,7 @@ from faster_whisper import WhisperModel, decode_audio
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import config, db, tokens
+from . import config, db, groq, tokens
 
 log = logging.getLogger("uvicorn.error")
 
@@ -24,6 +24,7 @@ whisper_pool = ThreadPoolExecutor(max_workers=config.WORKERS)
 # Only touched from the event loop thread, so no locks needed.
 in_flight = 0
 in_flight_by_key: dict[int, int] = defaultdict(int)
+local_jobs = 0  # jobs running or waiting on whisper_pool; decides Groq overflow
 
 
 @asynccontextmanager
@@ -36,7 +37,9 @@ async def lifespan(_app: FastAPI):
         cpu_threads=config.THREADS,
         num_workers=config.WORKERS,  # lets WORKERS transcribe() calls run in parallel
     )
+    groq.start()
     yield
+    await groq.stop()
 
 
 app = FastAPI(title="snapie-whisper", lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -91,7 +94,13 @@ def run_transcription(audio, language: str | None, prompt: str | None):
 
 @app.get("/health")
 async def health():
-    return {"ok": model is not None, "model": config.MODEL, "in_flight": in_flight}
+    return {
+        "ok": model is not None,
+        "model": config.MODEL,
+        "in_flight": in_flight,
+        "local_jobs": local_jobs,
+        "groq_overflow": groq.enabled(),
+    }
 
 
 @app.post("/v1/audio/transcriptions")
@@ -103,7 +112,7 @@ async def transcriptions(
     response_format: str = Form("json"),
     authorization: str | None = Header(None),
 ):
-    global in_flight
+    global in_flight, local_jobs
     key = authenticate(authorization)
     key_id = key["id"]
 
@@ -130,11 +139,27 @@ async def transcriptions(
             raise HTTPException(413, f"Audio longer than {config.MAX_AUDIO_SECONDS} seconds")
 
         started = time.monotonic()
-        text, segs, lang = await loop.run_in_executor(
-            whisper_pool, run_transcription, audio, language, prompt
-        )
+        result, used_model = None, config.MODEL
+        if groq.enabled() and local_jobs >= config.WORKERS + config.GROQ_OVERFLOW_WAITING:
+            try:
+                file.file.seek(0)
+                result = await groq.transcribe(
+                    file.file.read(), file.filename or "audio", language, prompt
+                )
+                used_model = f"groq:{config.GROQ_MODEL}"
+            except Exception as e:
+                log.warning("groq overflow failed, running locally: %r", e)
+        if result is None:
+            local_jobs += 1
+            try:
+                result = await loop.run_in_executor(
+                    whisper_pool, run_transcription, audio, language, prompt
+                )
+            finally:
+                local_jobs -= 1
+        text, segs, lang = result
         elapsed = time.monotonic() - started
-        db.record_usage(key_id, duration, elapsed, config.MODEL, lang)
+        db.record_usage(key_id, duration, elapsed, used_model, lang)
     finally:
         in_flight -= 1
         in_flight_by_key[key_id] -= 1

@@ -37,10 +37,11 @@ def main():
     elif args.cmd == "usage":
         since = int(time.time()) - args.days * 86400
         print(f"Usage, last {args.days} days")
-        print(f"{'id':>4}  {'name':<20} {'requests':>9} {'audio min':>10} {'cpu min':>8}")
+        print(f"{'id':>4}  {'name':<20} {'requests':>9} {'audio min':>10} {'cpu min':>8} {'groq min':>9}")
         for r in db.usage_summary(since):
             print(f"{r['id']:>4}  {r['name']:<20} {r['requests']:>9} "
-                  f"{r['audio_seconds'] / 60:>10.1f} {r['processing_seconds'] / 60:>8.1f}")
+                  f"{r['audio_seconds'] / 60:>10.1f} {r['processing_seconds'] / 60:>8.1f} "
+                  f"{r['groq_seconds'] / 60:>9.1f}")
 
 
 if __name__ == "__main__":
