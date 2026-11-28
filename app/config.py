@@ -15,6 +15,8 @@ MAX_AUDIO_SECONDS = _int("MAX_AUDIO_SECONDS", 600)
 MAX_QUEUE = _int("MAX_QUEUE", 20)
 MAX_JOBS_PER_KEY = _int("MAX_JOBS_PER_KEY", 2)
 CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
+# Extra origins by pattern, e.g. any localhost port for testing. Empty = off.
+CORS_ORIGIN_REGEX = os.environ.get("CORS_ORIGIN_REGEX", "").strip() or None
 MAX_TOKEN_TTL = 600
 
 # Optional overflow to Groq; off unless GROQ_API_KEY is set.

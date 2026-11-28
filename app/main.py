@@ -63,6 +63,7 @@ app = FastAPI(title="snapie-whisper", lifespan=lifespan, docs_url=None, redoc_ur
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
+    allow_origin_regex=config.CORS_ORIGIN_REGEX,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
