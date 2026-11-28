@@ -4,6 +4,7 @@ A self-hosted speech-to-text API for a CPU VPS. It speaks the OpenAI transcripti
 
 - `POST /v1/audio/transcriptions`: upload audio, get text back (OpenAI-compatible)
 - `POST /v1/tokens`: trade an API key for a short-lived browser token
+- `GET /v1/status`: public load signal so apps can warn users about waits
 - `GET /health`
 
 Every caller has their own API key (stored hashed in SQLite). Usage is logged per key as audio seconds. Audio is never written to disk: it's held in a temp upload and dropped after transcription. If Groq overflow is enabled (below), audio sent while the local queue is backed up is transcribed by Groq instead.
@@ -71,6 +72,16 @@ The `json` response is `{"text", "language", "duration"}`.
    ```
 
 Usage made with a token counts against the key that created it. Revoking a key also kills its tokens. Set `CORS_ORIGINS` in `.env` to your site's domains.
+
+## Load and wait times
+
+`GET /v1/status` needs no auth and is cheap to call. Apps call it when a user stops recording, so they can show "busy, about N s" instead of a bare spinner:
+
+```json
+{"accepting": true, "busy": true, "estimated_wait_seconds": 20, "estimated_seconds": 29}
+```
+
+`estimated_wait_seconds` is queue time before a new job starts. `estimated_seconds` is the expected total until text comes back for a typical clip, based on a rolling average of recent jobs. `busy` is true when a new request would queue. When Groq overflow is on and taking new requests, `busy` stays false and the estimate is Groq's speed. `accepting: false` means a request sent now gets a 503, and both estimates are null.
 
 ## Limits and errors
 

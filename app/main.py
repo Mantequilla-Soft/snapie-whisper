@@ -25,6 +25,23 @@ whisper_pool = ThreadPoolExecutor(max_workers=config.WORKERS)
 in_flight = 0
 in_flight_by_key: dict[int, int] = defaultdict(int)
 local_jobs = 0  # jobs running or waiting on whisper_pool; decides Groq overflow
+# Rolling averages of how long one job takes (work only, not queue time), for /v1/status.
+avg_local_s = 8.0
+avg_groq_s = 2.0
+
+
+def _ewma(old: float, new: float, alpha: float = 0.3) -> float:
+    return old + alpha * (new - old)
+
+
+def _timed(fn, *args):
+    started = time.monotonic()
+    result = fn(*args)
+    return result, time.monotonic() - started
+
+
+def overflow_to_groq() -> bool:
+    return groq.enabled() and local_jobs >= config.WORKERS + config.GROQ_OVERFLOW_WAITING
 
 
 @asynccontextmanager
@@ -103,6 +120,25 @@ async def health():
     }
 
 
+@app.get("/v1/status")
+async def status():
+    """Public load signal: how long a request sent now should take. No auth, no audio."""
+    if in_flight >= config.MAX_QUEUE:
+        return {"accepting": False, "busy": True, "estimated_wait_seconds": None, "estimated_seconds": None}
+    if overflow_to_groq():
+        wait, total = 0.0, avg_groq_s
+    else:
+        # Jobs ahead of a new one run WORKERS at a time; each full batch ahead adds one job's time.
+        wait = (local_jobs // config.WORKERS) * avg_local_s
+        total = wait + avg_local_s
+    return {
+        "accepting": True,
+        "busy": wait > 0,
+        "estimated_wait_seconds": round(wait),
+        "estimated_seconds": round(total),
+    }
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcriptions(
     file: UploadFile = File(...),
@@ -112,7 +148,7 @@ async def transcriptions(
     response_format: str = Form("json"),
     authorization: str | None = Header(None),
 ):
-    global in_flight, local_jobs
+    global in_flight, local_jobs, avg_local_s, avg_groq_s
     key = authenticate(authorization)
     key_id = key["id"]
 
@@ -138,28 +174,30 @@ async def transcriptions(
         if duration > config.MAX_AUDIO_SECONDS:
             raise HTTPException(413, f"Audio longer than {config.MAX_AUDIO_SECONDS} seconds")
 
-        started = time.monotonic()
         result, used_model = None, config.MODEL
-        if groq.enabled() and local_jobs >= config.WORKERS + config.GROQ_OVERFLOW_WAITING:
+        if overflow_to_groq():
             try:
+                started = time.monotonic()
                 file.file.seek(0)
                 result = await groq.transcribe(
                     file.file.read(), file.filename or "audio", language, prompt
                 )
+                work_s = time.monotonic() - started
+                avg_groq_s = _ewma(avg_groq_s, work_s)
                 used_model = f"groq:{config.GROQ_MODEL}"
             except Exception as e:
                 log.warning("groq overflow failed, running locally: %r", e)
         if result is None:
             local_jobs += 1
             try:
-                result = await loop.run_in_executor(
-                    whisper_pool, run_transcription, audio, language, prompt
+                result, work_s = await loop.run_in_executor(
+                    whisper_pool, _timed, run_transcription, audio, language, prompt
                 )
             finally:
                 local_jobs -= 1
+            avg_local_s = _ewma(avg_local_s, work_s)
         text, segs, lang = result
-        elapsed = time.monotonic() - started
-        db.record_usage(key_id, duration, elapsed, used_model, lang)
+        db.record_usage(key_id, duration, work_s, used_model, lang)
     finally:
         in_flight -= 1
         in_flight_by_key[key_id] -= 1
